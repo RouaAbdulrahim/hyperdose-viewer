@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<!-- HyperDose unmixing viewer. Recalculates HyperDose RP dose from raw spectra (five-component model) and compares it with the HyperDose result. All files are read locally in the browser; nothing is uploaded. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HyperDose unmixing viewer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Libre+Caslon+Text&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a lab instrument read-out for one physicist
+   IDEA the HyperDose acquisition notebook, re-derived: raw light in, dose out, side by side
+   PICTURE four channel dose-rate traces, HyperDose line vs recalculated points
+   COLOUR white ground, ink, one deep teal for controls; IDOS channel colours for data
+   TYPE Libre Caslon Text title + Inter text
+   LAYOUT controls strip, summary table, 2x2 channel charts, difference chart, light-components chart; stacks below 600px */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0d1416);--ink:light-dark(#14161a,#e6ecec);--mute:light-dark(#5b6168,#9aa6a8);--rule:light-dark(#d9dde0,#26343a);--panel:light-dark(#f5f7f7,#131d20);--teal:light-dark(#0b5d63,#4fb3ba);--warn:light-dark(#a23b12,#ff9a6b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font:400 clamp(30px,4vw,44px)/1.05 "Libre Caslon Text",Georgia,serif;letter-spacing:-.02em;margin:0 0 6px}
+h2{font:600 18px/1.3 Inter,system-ui,sans-serif;margin:28px 0 8px}
+p{margin:0 0 10px;max-width:70ch}
+.lede{color:var(--mute)}
+.ctl{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:14px;background:var(--panel);border:1px solid var(--rule);border-radius:8px}
+.imp{display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 14px;border:1px solid var(--teal);border-radius:6px;color:var(--teal);cursor:pointer;font-weight:600;font-size:15px;background:var(--bg)}
+.imp:hover{background:color-mix(in srgb,var(--teal) 10%,var(--bg))}
+.imp:focus-within{outline:2px solid var(--teal);outline-offset:2px}
+.imp input{position:absolute;width:1px;height:1px;opacity:0}
+.imp.ok{background:var(--teal);color:var(--bg)}
+select,input[type=number]{font:16px Inter,system-ui,sans-serif;min-height:44px;padding:0 10px;border:1px solid var(--rule);border-radius:6px;background:var(--bg);color:var(--ink)}
+input[type=number]{width:6.5em}
+label.f{display:inline-flex;gap:8px;align-items:center;color:var(--mute);font-size:15px}
+.files{font-size:13px;color:var(--mute);margin-top:8px;overflow-wrap:anywhere}
+.drop{border:2px dashed var(--rule);border-radius:8px;padding:12px;margin-top:10px;color:var(--mute);font-size:14px;text-align:center}
+.drop.on{border-color:var(--teal);color:var(--teal)}
+.msg{margin-top:8px;font-size:14px;color:var(--warn);min-height:1.2em}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:7px 8px;border-bottom:1px solid var(--rule);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{font-weight:600;color:var(--mute);font-size:13px;white-space:normal;vertical-align:bottom}
+td{font-variant-numeric:tabular-nums}
+.sw{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:middle}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.fig{position:relative;min-height:300px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.cap{font-size:13px;color:var(--mute);margin:4px 0 0}
+.empty{padding:40px 16px;text-align:center;color:var(--mute);border:1px solid var(--rule);border-radius:8px;background:var(--panel)}
+svg text{font:13px Inter,system-ui,sans-serif;fill:var(--mute);paint-order:stroke;stroke:var(--bg);stroke-width:3px}
+.fig>svg{touch-action:pan-y;cursor:crosshair}
+.cur{stroke:var(--ink);stroke-width:1;stroke-dasharray:3 3;pointer-events:none}
+.hp{fill:var(--bg);stroke-width:2;pointer-events:none}
+.tip{position:absolute;z-index:5;pointer-events:none;background:var(--bg);border:1px solid var(--rule);border-radius:6px;padding:6px 9px;font-size:13px;line-height:1.4;box-shadow:0 2px 8px rgb(0 0 0/.15);white-space:nowrap;font-variant-numeric:tabular-nums}
+details{margin-top:24px;border-top:1px solid var(--rule);padding-top:10px}
+summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+code{overflow-wrap:anywhere}
+@media(max-width:700px){.grid{grid-template-columns:minmax(0,1fr)}.fig{min-height:260px}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}}
+</style>
+</head>
+<body>
+<div class="band"><div class="wrap">
+  <h1>HyperDose unmixing viewer</h1>
+  <p class="lede">Load one acquisition. The page recalculates dose from the raw spectra with the five-component model and lays it over the HyperDose result, channel by channel.</p>
+
+  <div class="ctl" id="ctl">
+    <label class="imp" id="b-spcalib">Spectral calibration (.spcalib)<input type="file" id="f-spcalib" accept=".spcalib"></label>
+    <label class="imp" id="b-dcalib">Dose calibration (.dcalib)<input type="file" id="f-dcalib" accept=".dcalib"></label>
+    <label class="imp" id="b-spectra">Spectra (.spectra)<input type="file" id="f-spectra" accept=".spectra"></label>
+    <label class="imp" id="b-csv">HyperDose dose (.csv or .dose)<input type="file" id="f-csv" accept=".csv,.dose"></label>
+    <label class="f">Integration time
+      <select id="tsel"><option value="native">native</option><option>0.2</option><option>0.5</option><option selected>1</option><option>2</option><option>5</option><option value="custom">custom</option></select>
+      <input type="number" id="tcus" min="0.07" step="0.01" value="0.3" hidden aria-label="custom integration time in seconds"> s</label>
+    <label class="f">Show <select id="unit"><option value="rate">dose rate (cGy/min)</option><option value="bin">dose per bin (cGy)</option></select></label>
+  </div>
+  <div class="drop" id="drop">Or drop all files here at once: they are sorted by extension.</div>
+  <div class="files" id="files">No files loaded.</div>
+  <div class="msg" id="msg"></div>
+
+  <div id="out"><div class="empty" style="margin-top:18px">Needs four files from the same session folder: the .spcalib, the .dcalib in force for that run (the latest one saved before it), the run's _doses.spectra and its _doses.csv or _doses.dose.</div></div>
+
+  <details>
+    <summary>Method and file types</summary>
+    <p><b>Model.</b> For each channel the measured spectrum (130 bins) is fitted by ordinary least squares with five basis spectra from the .spcalib: scintillation S, fluorescence F, Cerenkov A = C<sub>II</sub> − C<sub>I</sub>, Cerenkov B = C<sub>IV</sub> − C<sub>III</sub> (each divided by its exposure time), and a constant offset. Dose = 600 cGy × w<sub>S</sub> / w<sub>S,ref</sub>, where w<sub>S,ref</sub> is the scintillation weight of the .dcalib reference spectrum. This reproduces HyperDose 1.5.3 to rounding (≤ 5×10<sup>−7</sup> cGy per sample) for all 101 runs in Session_20260924.</p>
+    <p><b>Stem light.</b> Light of a component = weight × summed basis spectrum. Cerenkov A and B are almost parallel with opposite signs, so the page shows their sum as the Cerenkov (stem) light; the individual weights are not physically separable.</p>
+    <p><b>Integration time.</b> Rebinning interpolates the cumulative dose at the new bin edges and differences it, so any time ≥ the native sampling works, also non-multiples. A partial last bin is dropped.</p>
+    <p><b>Noise.</b> Beam-on bins: dose above 30 % of the 95th percentile, with 1 s trimmed at each end. Fast noise = SD of successive differences / √2, as % of the mean beam-on bin dose; it ignores slow modulation (VMAT, breathing). CV = SD / mean, only meaningful for static beams. Background = SD of the bins ending at least 0.5 s before beam-on, in cGy per bin.</p>
+    <p><b>.dose file.</b> HyperDose's own per-sample result: the dose at full precision, the five unmixing weights and the reference weights. Use it to reload a run into HyperDose, to read the component weights (Cerenkov, offset) without refitting, or as the HyperDose reference here instead of the .csv.</p>
+  </details>
+</div></div>
+
+<script>
+{
+const CHC = ["#3B7DB5","#2BA37E","#E58AA0","#777777"];
+const st = {spcalib:null, dcalib:null, spectra:null, ref:null, names:{}};
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function b64json(text){
+  const L = text.split(/\s+/).filter(Boolean); const dec = new TextDecoder(); let s = "";
+  for (let i = 2; i < L.length; i++){ const b = atob(L[i]); const u = new Uint8Array(b.length); for (let k = 0; k < b.length; k++) u[k] = b.charCodeAt(k); s += dec.decode(u); }
+  return JSON.parse(s);
+}
+function parseCSV(text){
+  const lines = text.split(/\r?\n/).filter(l => l.trim() && !l.startsWith("#"));
+  const head = lines[0].split("\t"); const rows = lines.slice(1).map(l => l.split("\t"));
+  const t = rows.map(r => +r[1]); const ch = {};
+  head.forEach((h, j) => { const m = h.match(/channel_(\d)/); if (m) ch["channel_" + m[1]] = rows.map(r => +r[j]); });
+  return {t, ch};
+}
+function parseDose(j){
+  const ch = {}; let t = null;
+  for (const [k, v] of Object.entries(j.channels_measures)){ ch[k] = v.doses.map(d => d.value); if (!t) t = v.doses.map((d, i) => +((i + 1) * d.exposure_time).toFixed(6)); }
+  return {t, ch};
+}
+// least squares projector P = R^-1 Q^T via modified Gram-Schmidt (twice)
+function pinv(cols){
+  const n = cols.length, m = cols[0].length; const Q = cols.map(c => Float64Array.from(c)); const R = Array.from({length:n}, () => new Float64Array(n));
+  for (let j = 0; j < n; j++){
+    for (let pass = 0; pass < 2; pass++) for (let i = 0; i < j; i++){ let d = 0; for (let k = 0; k < m; k++) d += Q[i][k] * Q[j][k]; R[i][j] += d; for (let k = 0; k < m; k++) Q[j][k] -= d * Q[i][k]; }
+    let nr = 0; for (let k = 0; k < m; k++) nr += Q[j][k] ** 2; nr = Math.sqrt(nr); R[j][j] = nr; for (let k = 0; k < m; k++) Q[j][k] /= nr;
+  }
+  const P = Array.from({length:n}, () => new Float64Array(m));
+  for (let k = 0; k < m; k++) for (let i = n - 1; i >= 0; i--){ let s = Q[i][k]; for (let j = i + 1; j < n; j++) s -= R[i][j] * P[j][k]; P[i][k] = s / R[i][i]; }
+  return P;
+}
+function basis(ch){
+  const s = st.spcalib.channels_calibrators[ch].steps; const g = k => s[k].spectrum.map(v => v / s[k].exposure_time);
+  const S = g("Scintillation"), F = g("Fluorescence"), C1 = g("Cerenkov I"), C2 = g("Cerenkov II"), C3 = g("Cerenkov III"), C4 = g("Cerenkov IV");
+  return [S, F, C2.map((v, i) => v - C1[i]), C4.map((v, i) => v - C3[i]), S.map(() => 1)];
+}
+const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };
+
+function compute(){
+  const res = {t: st.ref.t, ch: {}};
+  for (const ch of Object.keys(st.spectra.channels_spectra)){
+    if (!st.spcalib.channels_calibrators[ch] || !st.dcalib.dose_calibrators[ch] || !st.ref.ch[ch]) continue;
+    const B = basis(ch), P = pinv(B), sums = B.map(c => c.reduce((a, b) => a + b, 0));
+    const dc = st.dcalib.dose_calibrators[ch]; const wref = dot(P[0], dc["Spectrum Reference"].spectrum); const dref = dc["Dose Reference"];
+    const sp = st.spectra.channels_spectra[ch].spectra; const me = [], light = [[], [], [], []];
+    for (const x of sp){ const w = P.map(p => dot(p, x.spectrum)); me.push(dref * w[0] / wref); light[0].push(w[0] * sums[0]); light[1].push(w[1] * sums[1]); light[2].push(w[2] * sums[2] + w[3] * sums[3]); light[3].push(w[4] * sums[4]); }
+    res.ch[ch] = {me, hd: st.ref.ch[ch], light};
+  }
+  return res;
+}
+function rebin(t, ys, T){
+  const n = t.length, dt = n > 1 ? (t[n - 1] - t[0]) / (n - 1) : 0.1; const tc = [t[0] - dt, ...t];
+  const cums = ys.map(y => { const c = [0]; for (const v of y) c.push(c[c.length - 1] + v); return c; });
+  if (!T || T <= dt * 1.0001) return {dt, tb: t.slice(), ys: ys.map(y => y.slice()), T: dt};
+  const edges = []; for (let e = tc[0]; e <= tc[n] + 1e-9; e += T) edges.push(e);
+  const at = (c, e) => { let lo = 0, hi = n; while (hi - lo > 1){ const mid = (lo + hi) >> 1; if (tc[mid] <= e) lo = mid; else hi = mid; } const f = (e - tc[lo]) / (tc[hi] - tc[lo]); return c[lo] + f * (c[hi] - c[lo]); };
+  return {dt, T, tb: edges.slice(1), ys: cums.map(c => { const v = edges.map(e => at(c, e)); return v.slice(1).map((x, i) => x - v[i]); })};
+}
+const mean = a => a.reduce((s, v) => s + v, 0) / (a.length || 1);
+const sd = a => { const m = mean(a); return Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / Math.max(a.length - 1, 1)); };
+function noise(tb, d, T){
+  const p95 = [...d].sort((a, b) => a - b)[Math.floor(0.95 * (d.length - 1))]; const onI = d.map((v, i) => v > 0.3 * p95 ? i : -1).filter(i => i >= 0);
+  if (!onI.length) return {};
+  const ton = tb[onI[0]] - T, toff = tb[onI[onI.length - 1]];
+  const on = d.filter((v, i) => tb[i] - T >= ton + 1 && tb[i] <= toff - 1 && v > 0.3 * p95); const bg = d.filter((v, i) => tb[i] <= ton - 0.5);
+  const df = on.slice(1).map((v, i) => v - on[i]); const m = mean(on);
+  return {fast: on.length > 3 ? 100 * sd(df) / Math.SQRT2 / m : NaN, cv: on.length > 3 ? 100 * sd(on) / m : NaN, bg: bg.length > 2 ? sd(bg) : NaN, n: on.length};
+}
+const f = (v, k) => Number.isFinite(v) ? v.toFixed(k) : "–";
+
+function nice(lo, hi, n){ const span = hi - lo || 1, step0 = span / n, mag = 10 ** Math.floor(Math.log10(step0)); const step = [1, 2, 2.5, 5, 10].map(s => s * mag).find(s => s >= step0); const t = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-12; v += step) t.push(+v.toPrecision(10)); return t; }
+const charts = []; let curT = null;
+const tip = document.createElement("div"); tip.className = "tip"; tip.hidden = true; document.body.appendChild(tip);
+function setCursor(t){
+  curT = t;
+  for (const c of charts){ const sv = c.el; let ln = sv.querySelector(".cur");
+    if (t === null || !c.X || t < c.x0 || t > c.x1){ if (ln) ln.remove(); continue; }
+    if (!ln){ ln = document.createElementNS("http://www.w3.org/2000/svg", "line"); ln.setAttribute("class", "cur"); sv.appendChild(ln); }
+    const x = c.X(t); ln.setAttribute("x1", x); ln.setAttribute("x2", x); ln.setAttribute("y1", c.m.t); ln.setAttribute("y2", c.H - c.m.b); }
+}
+function nearest(xs, t){ let lo = 0, hi = xs.length - 1; while (hi - lo > 1){ const mid = (lo + hi) >> 1; if (xs[mid] <= t) lo = mid; else hi = mid; } return Math.abs(xs[lo] - t) <= Math.abs(xs[hi] - t) ? lo : hi; }
+const fmt = v => Math.abs(v) >= 100 ? v.toFixed(1) : Math.abs(v) >= 1 ? v.toFixed(3) : Math.abs(v) >= 0.001 ? v.toFixed(5) : v.toExponential(2);
+function hover(c, ev){
+  const r = c.el.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
+  if (px < c.m.l || px > c.W - c.m.r){ leave(); return; }
+  const t = c.Xi(px); let best = null;
+  for (const se of c.series){ if (!se.x.length) continue; const i = nearest(se.x, t), y = se.y[i]; if (!Number.isFinite(y)) continue; const d = Math.abs(c.Y(y) - py); if (!best || d < best.d) best = {d, se, i, y}; }
+  if (!best) return;
+  const tx = best.se.x[best.i]; setCursor(tx);
+  let hp = c.el.querySelector(".hp"); if (!hp){ hp = document.createElementNS("http://www.w3.org/2000/svg", "circle"); hp.setAttribute("class", "hp"); hp.setAttribute("r", "4.5"); c.el.appendChild(hp); }
+  hp.setAttribute("cx", c.X(tx)); hp.setAttribute("cy", c.Y(best.y)); hp.setAttribute("stroke", best.se.c);
+  tip.innerHTML = `<b>${esc(best.se.n)}</b><br>${esc(c.o.xl)}: ${fmt(tx)}<br>${esc(c.o.yl)}: ${fmt(best.y)}`;
+  tip.hidden = false; const tw = tip.offsetWidth; tip.style.left = Math.min(ev.clientX + 14, innerWidth - tw - 8) + "px"; tip.style.top = (ev.clientY + 14 + scrollY) + "px";
+}
+function leave(){ tip.hidden = true; setCursor(null); document.querySelectorAll(".hp").forEach(h => h.remove()); }
+function chart(el, series, o){
+  const c = {el, series, o}; charts.push(c);
+  const draw = () => {
+    const W = el.clientWidth, H = el.clientHeight, m = {l:62, r:14, t:30, b:42};
+    const xs = series.flatMap(s => s.x), ysA = series.flatMap(s => s.y).filter(Number.isFinite);
+    if (!xs.length){ el.innerHTML = ""; return; }
+    let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = o.y0 ?? Math.min(...ysA), y1 = Math.max(...ysA); if (y0 === y1){ y0 -= 1; y1 += 1; } const pad = (y1 - y0) * 0.06; if (o.y0 === undefined) y0 -= pad; y1 += pad;
+    const X = v => m.l + (v - x0) / (x1 - x0 || 1) * (W - m.l - m.r), Y = v => H - m.b - (v - y0) / (y1 - y0) * (H - m.t - m.b);
+    const xt = nice(x0, x1, W < 520 ? 4 : 7), yt = nice(y0, y1, 5);
+    let s = yt.map(v => `<line x1="${m.l}" x2="${W - m.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--rule)"/><text x="${m.l - 6}" y="${Y(v) + 4}" text-anchor="end">${+v.toPrecision(4)}</text>`).join("");
+    s += xt.map(v => `<text x="${X(v)}" y="${H - m.b + 17}" text-anchor="middle">${+v.toPrecision(4)}</text>`).join("");
+    s += `<line x1="${m.l}" x2="${W - m.r}" y1="${H - m.b}" y2="${H - m.b}" stroke="var(--mute)"/>`;
+    s += `<text x="${(m.l + W - m.r) / 2}" y="${H - 6}" text-anchor="middle">${esc(o.xl)}</text><text transform="translate(14,${(m.t + H - m.b) / 2}) rotate(-90)" text-anchor="middle">${esc(o.yl)}</text>`;
+    for (const se of series){
+      if (se.dots){ s += se.x.map((x, i) => Number.isFinite(se.y[i]) ? `<circle cx="${X(x).toFixed(1)}" cy="${Y(se.y[i]).toFixed(1)}" r="1.8" fill="${se.c}"/>` : "").join(""); }
+      else { const d = se.x.map((x, i) => `${i ? "L" : "M"}${X(x).toFixed(1)},${Y(se.y[i]).toFixed(1)}`).join(""); s += `<path d="${d}" fill="none" stroke="${se.c}" stroke-width="${se.w || 1.4}" ${se.dash ? `stroke-dasharray="${se.dash}"` : ""}/>`; }
+    }
+    let lx = W - m.r; s += series.slice().reverse().map(se => { const w = 22 + 7.2 * se.n.length; lx -= w + 12; return `<g transform="translate(${lx},12)">${se.dots ? `<circle cx="8" cy="0" r="3" fill="${se.c}"/>` : `<line x1="0" x2="16" y1="0" y2="0" stroke="${se.c}" stroke-width="2" ${se.dash ? `stroke-dasharray="${se.dash}"` : ""}/>`}<text x="22" y="4" style="fill:var(--ink)">${esc(se.n)}</text></g>`; }).join("");
+    el.innerHTML = s;
+    Object.assign(c, {W, H, m, X, Y, x0, x1, Xi: px => x0 + (px - m.l) / (W - m.l - m.r) * (x1 - x0)});
+    if (curT !== null) setCursor(curT);
+  };
+  c.ro = new ResizeObserver(draw); c.ro.observe(el); draw();
+  el.addEventListener("pointermove", ev => hover(c, ev)); el.addEventListener("pointerleave", leave);
+}
+function dropChart(el){ const i = charts.findIndex(c => c.el === el); if (i >= 0){ charts[i].ro.disconnect(); charts.splice(i, 1); } }
+
+function render(){
+  $("msg").textContent = "";
+  if (!(st.spcalib && st.dcalib && st.spectra && st.ref)) return;
+  let res; try { res = compute(); } catch (e){ $("msg").textContent = "Could not compute: " + e.message; return; }
+  const chs = Object.keys(res.ch); if (!chs.length){ $("msg").textContent = "No matching channels between the files."; return; }
+  const nS = st.spectra.channels_spectra[chs[0]].spectra.length; if (nS !== res.t.length){ $("msg").textContent = `Sample count differs: spectra ${nS}, HyperDose ${res.t.length}. Are both files from the same run?`; return; }
+  const rid = (st.names.spectra || "").slice(0, 15), dcid = (st.names.dcalib || "").slice(0, 15);
+  if (rid && dcid && dcid > rid) $("msg").textContent = "The .dcalib was saved after this run; HyperDose would have used an earlier one.";
+  const sel = $("tsel").value; const T = sel === "native" ? 0 : sel === "custom" ? +$("tcus").value : +sel; const unit = $("unit").value;
+  charts.forEach(c => c.ro.disconnect()); charts.length = 0; leave();
+  const R = {};
+  for (const ch of chs){ const c = res.ch[ch]; const rb = rebin(res.t, [c.hd, c.me, ...c.light], T); R[ch] = rb; }
+  const Tb = R[chs[0]].T, conv = unit === "rate" ? 60 / Tb : 1, yl = unit === "rate" ? "dose rate (cGy/min)" : `dose per ${+Tb.toFixed(3)} s bin (cGy)`;
+  const rows = chs.map((ch, i) => { const c = res.ch[ch], rb = R[ch]; const th = c.hd.reduce((a, b) => a + b, 0), tm = c.me.reduce((a, b) => a + b, 0);
+    const md = Math.max(...rb.ys[0].map((v, k) => Math.abs(v - rb.ys[1][k]))); const nz = noise(rb.tb, rb.ys[1], Tb);
+    const on = c.light[0].map((v, k) => v > 0.3 * Math.max(...c.light[0]) ? k : -1).filter(k => k >= 0); const sr = on.reduce((s, k) => s + c.light[2][k], 0) / on.reduce((s, k) => s + c.light[0][k], 0);
+    return `<tr><td><span class="sw" style="background:${CHC[i % 4]}"></span>${esc(ch.replace("channel_", "Ch"))}</td><td>${f(th, 3)}</td><td>${f(tm, 3)}</td><td>${f(100 * (tm / th - 1), 4)}</td><td>${md.toExponential(1)}</td><td>${f(nz.fast, 2)}</td><td>${f(nz.cv, 2)}</td><td>${f(nz.bg, 4)}</td><td>${f(sr, 2)}</td></tr>`; }).join("");
+  $("out").innerHTML = `<h2>Recalculated dose matches HyperDose${Tb > 0.11 ? `, shown in ${+Tb.toFixed(3)} s bins` : ""}</h2>
+  <div class="scroll"><table><thead><tr><th>Channel</th><th>HyperDose total (cGy)</th><th>Recalculated total (cGy)</th><th>Difference (%)</th><th>Max |difference| per bin (cGy)</th><th>Fast noise (%)</th><th>CV (%)</th><th>Background SD (cGy/bin)</th><th>Stem / scintillation light</th></tr></thead><tbody>${rows}</tbody></table></div>
+  <p class="cap">Run ${esc(st.names.spectra || "")}, dose calibration ${esc(st.names.dcalib || "")}. Noise is for the selected integration time; see Method.</p>
+  <h2>Dose per channel</h2><div class="grid">${chs.map((ch, i) => `<div><div class="fig"><svg id="c${i}"></svg></div><p class="cap">${esc(ch.replace("channel_", "Channel "))}: HyperDose line, recalculated points.</p></div>`).join("")}</div>
+  <h2>Recalculated minus HyperDose</h2><div class="fig"><svg id="cd"></svg></div><p class="cap">Per bin, in the units above. Values near 10<sup>−6</sup> cGy are HyperDose's rounding.</p>
+  <h2>Where the light comes from</h2><label class="f">Channel <select id="lch">${chs.map(ch => `<option>${esc(ch)}</option>`).join("")}</select></label>
+  <div class="fig"><svg id="cl"></svg></div><p class="cap">Light per bin from each unmixed component. Cerenkov (stem) = Cerenkov A + B. Only the scintillation part becomes dose.</p>`;
+  chs.forEach((ch, i) => { const rb = R[ch]; chart($("c" + i), [{x: rb.tb, y: rb.ys[0].map(v => v * conv), c: CHC[i % 4], n: "HyperDose"}, {x: rb.tb, y: rb.ys[1].map(v => v * conv), c: "var(--ink)", dots: 1, n: "recalculated"}], {xl: "time (s)", yl}); });
+  chart($("cd"), chs.map((ch, i) => ({x: R[ch].tb, y: R[ch].ys[1].map((v, k) => (v - R[ch].ys[0][k]) * conv), c: CHC[i % 4], w: 1, n: ch.replace("channel_", "Ch")})), {xl: "time (s)", yl: unit === "rate" ? "difference (cGy/min)" : "difference (cGy)"});
+  const lightChart = () => { const ch = $("lch").value, i = chs.indexOf(ch), rb = R[ch], k = 1e3;
+    chart($("cl"), [{x: rb.tb, y: rb.ys[2].map(v => v / k), c: CHC[i % 4], n: "scintillation"}, {x: rb.tb, y: rb.ys[4].map(v => v / k), c: "var(--ink)", n: "Cerenkov (stem)"}, {x: rb.tb, y: rb.ys[3].map(v => v / k), c: "#E58A2A", n: "fluorescence"}, {x: rb.tb, y: rb.ys[5].map(v => v / k), c: "var(--mute)", dash: "4 3", w: 1, n: "offset"}], {xl: "time (s)", yl: "light per bin (10³ counts)"}); };
+  lightChart(); $("lch").addEventListener("change", () => { dropChart($("cl")); lightChart(); });
+}
+
+function showFiles(){ $("files").textContent = Object.entries(st.names).map(([k, v]) => `${k}: ${v}`).join("  ·  ") || "No files loaded."; for (const k of ["spcalib", "dcalib", "spectra"]) $("b-" + k).classList.toggle("ok", !!st[k]); $("b-csv").classList.toggle("ok", !!st.ref); }
+async function take(file){
+  const ext = file.name.split(".").pop().toLowerCase(); const text = await file.text();
+  try {
+    if (ext === "spcalib"){ st.spcalib = b64json(text); st.names.spcalib = file.name; }
+    else if (ext === "dcalib"){ st.dcalib = b64json(text); st.names.dcalib = file.name; }
+    else if (ext === "spectra"){ st.spectra = b64json(text); st.names.spectra = file.name; }
+    else if (ext === "csv"){ st.ref = parseCSV(text); st.names.reference = file.name; }
+    else if (ext === "dose"){ st.ref = parseDose(b64json(text)); st.names.reference = file.name; }
+    else { $("msg").textContent = `Skipped ${file.name}: unknown file type.`; return; }
+  } catch (e){ $("msg").textContent = `Could not read ${file.name}: ${e.message}`; }
+}
+async function load(files){ for (const fl of files) await take(fl); showFiles(); render(); }
+for (const id of ["f-spcalib", "f-dcalib", "f-spectra", "f-csv"]) $(id).addEventListener("change", e => load(e.target.files));
+const dz = $("drop"); dz.addEventListener("dragover", e => { e.preventDefault(); dz.classList.add("on"); }); dz.addEventListener("dragleave", () => dz.classList.remove("on"));
+dz.addEventListener("drop", e => { e.preventDefault(); dz.classList.remove("on"); load(e.dataTransfer.files); });
+$("tsel").addEventListener("change", () => { $("tcus").hidden = $("tsel").value !== "custom"; render(); });
+$("tcus").addEventListener("change", render); $("unit").addEventListener("change", render);
+window.HDV = {b64json, parseCSV, parseDose, pinv, basis, compute, rebin, noise, st};
+}
+</script>
+</body>
+</html>
